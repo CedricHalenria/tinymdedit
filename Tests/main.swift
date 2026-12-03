@@ -435,6 +435,32 @@ check("… lignes suivantes retirées jusqu'à la dernière colonne",
 check("… filet d'en-tête sur toute la largeur",
       laneHighlighter.tableRules.first?.width == laneHighlighter.contentWidth)
 
+// Une seule cellule bavarde en dernière colonne, derrière une première colonne
+// large : le couloir n'est lisible qu'en réduisant un peu le tableau. Mieux
+// vaut cela que de renoncer à la grille pour une cellule.
+let scoreSource = """
+| Catégorie | PASS | FAIL | NON TESTÉ | Score |
+|---|---|---|---|---|
+| Fondations (build, hébergement, sécurité) | 12 | 3 | 2 | 71 |
+| Conversion (quiz, tunnels, tracking) | 9 | 9 | 1 | 47 |
+| **Global** | | | | **49 / 100** (moyenne 56, plafonnée à 49 tant qu'un CRITIQUE reste ouvert) |
+
+Fin.
+"""
+let (score, scoreHighlighter, _) = styled(scoreSource)
+let scoreNs = scoreSource as NSString
+let scoreParagraph = score.attributes(at: scoreNs.range(of: "Conversion").location,
+                                      effectiveRange: nil)[.paragraphStyle] as! NSParagraphStyle
+let scoreFont = score.attributes(at: scoreNs.range(of: "Conversion").location,
+                                 effectiveRange: nil)[.font] as! NSFont
+check("cellule bavarde en dernière colonne : colonnes conservées",
+      !scoreHighlighter.columnStops.isEmpty)
+check("… dernière colonne repliée dans son couloir", scoreParagraph.headIndent > 0)
+check("… couloir d'au moins la largeur minimale",
+      scoreHighlighter.contentWidth - scoreParagraph.headIndent >= Theme.tableMinWrapLane - 0.5)
+check("… fonte au plus réduite au plancher",
+      scoreFont.pointSize >= Theme.tableMinFontSize && scoreFont.pointSize <= Theme.bodySize)
+
 // Une fenêtre plus étroite change la donne : le tableau qui tenait doit se
 // remettre en page.
 let narrow = MarkdownHighlighter()

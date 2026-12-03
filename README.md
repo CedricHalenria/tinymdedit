@@ -127,9 +127,10 @@ unique**, une cellule ne peut pas se replier dans sa colonne pendant que la suiv
 l'attend à droite. Sauf la dernière : son retrait de paragraphe vaut l'abscisse de
 sa colonne, et ses lignes suivantes restent dans son couloir. Un tableau trop large
 essaie donc, dans l'ordre : une réduction de fonte légère (au plus 10 %) ; à taille
-normale, le repli de sa seule dernière colonne — le cas d'une colonne de phrases —
-si les autres lui laissent au moins 200 pt et un bon tiers de la largeur ; une
-réduction jusqu'à 11,5 pt. En dessous, il renonce aux colonnes : chaque rangée se
+normale ou à défaut réduit, le repli de sa seule dernière colonne — une colonne de
+phrases, ou une seule cellule bavarde — dès que les autres lui laissent au moins
+200 pt ; une réduction jusqu'à 11,5 pt. Entre ces deux dernières, c'est la mise en
+page qui garde le texte le plus grand qui l'emporte. En dessous, il renonce aux colonnes : chaque rangée se
 replie comme un paragraphe, ses lignes suivantes en retrait, les barres devenues de
 fins séparateurs. Rien n'est jamais tronqué, et redimensionner la fenêtre remet le
 tableau en page.

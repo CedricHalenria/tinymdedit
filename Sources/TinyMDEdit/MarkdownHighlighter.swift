@@ -457,8 +457,9 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
         /// Colonnes alignées, sauf la dernière qui se replie sous elle-même : le
         /// cas d'une colonne de phrases (« Pourquoi », « Description »…). Le
         /// retrait des lignes suivantes vaut l'abscisse de cette colonne, si bien
-        /// que le texte replié reste dans son couloir.
-        case lastColumnWraps
+        /// que le texte replié reste dans son couloir. Le tableau peut être
+        /// réduit (`scale` sous 1) pour laisser à ce couloir sa largeur minimale.
+        case lastColumnWraps(scale: CGFloat)
         /// Trop large même réduit : les rangées se replient comme du texte
         /// ordinaire, et les barres deviennent de simples séparateurs.
         case wrapped
@@ -518,15 +519,14 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
         styleTableRows(storage, table, layout: layout,
                        lastColumnStart: columnStarts(widths, gutter: Theme.tableGutter).last ?? 0)
 
+        let tableRange = NSRange(location: table.header.line.location,
+                                 length: table.end - table.header.line.location)
         switch layout {
         case .columns(let scale):
-            if scale != 1 {
-                scaleFonts(storage, in: NSRange(location: table.header.line.location,
-                                                length: table.end - table.header.line.location),
-                           by: scale)
-            }
+            scaleFonts(storage, in: tableRange, by: scale)
             alignColumns(table, widths: widths, cellWidths: cellWidths)
-        case .lastColumnWraps:
+        case .lastColumnWraps(let scale):
+            scaleFonts(storage, in: tableRange, by: scale)
             alignColumns(table, widths: widths, cellWidths: cellWidths, lastColumnWraps: true)
         case .wrapped:
             wrapRows(table)
@@ -548,7 +548,7 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
         guard widths.count > 1 else { return false }
         let start = columnStarts(widths, gutter: Theme.tableGutter)[widths.count - 1]
         let lane = contentWidth - start
-        return lane >= Theme.tableMinWrapLane && lane >= contentWidth * 0.35
+        return lane >= Theme.tableMinWrapLane
     }
 
     /// Cherche la mise en page qui tient dans la colonne de lecture : d'abord à
@@ -569,7 +569,6 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
         var scale: CGFloat = 1
         var (widths, cellWidths) = measure(storage, table, markersFrom: floor, scale: scale)
         var total = widths.reduce(0, +)
-        let natural = (widths, cellWidths)
 
         // La règle de trois vise un cheveu en deçà de la place disponible : viser
         // la limite exacte ferait osciller la correction sans jamais passer
@@ -585,18 +584,48 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
             total = widths.reduce(0, +)
         }
 
+        let gridFits = total <= room
+
         // Une réduction légère passe inaperçue : on la préfère à tout le reste.
-        if total <= room, scale >= Theme.tableMildScale {
+        if gridFits, scale >= Theme.tableMildScale {
             return (.columns(scale: scale), widths, cellWidths)
         }
-        // Au-delà, si les premières colonnes tiennent, seule la dernière se
-        // replie, à taille normale : une colonne de phrases se lit mieux ainsi
-        // qu'en petits caractères.
-        if lastColumnCanWrap(natural.0) {
-            return (.lastColumnWraps, natural.0, natural.1)
+        // Au-delà, si les premières colonnes tiennent — au besoin réduites —,
+        // seule la dernière se replie : une colonne de phrases, ou une seule
+        // cellule bavarde, se lit mieux ainsi qu'en tout petits caractères. On
+        // retient la mise en page qui garde la plus grande taille de texte.
+        if let wrap = fitLastColumnWrap(storage, table, markersFrom: floor, floorScale: floorScale),
+           !gridFits || wrap.scale >= scale {
+            return (.lastColumnWraps(scale: wrap.scale), wrap.widths, wrap.cellWidths)
         }
         // Sinon, réduction forte ; et toujours trop large : on replie.
-        return (total <= room ? .columns(scale: scale) : .wrapped, widths, cellWidths)
+        return (gridFits ? .columns(scale: scale) : .wrapped, widths, cellWidths)
+    }
+
+    /// La plus grande taille à laquelle les premières colonnes laissent à la
+    /// dernière un couloir lisible — `nil` si même le plancher n'y suffit pas.
+    private func fitLastColumnWrap(
+        _ storage: NSTextStorage,
+        _ table: MarkdownTable,
+        markersFrom floor: Int,
+        floorScale: CGFloat
+    ) -> (scale: CGFloat, widths: [CGFloat], cellWidths: [[CGFloat]])? {
+        let columns = table.columnCount
+        guard columns > 1 else { return nil }
+        // Place que les premières colonnes peuvent occuper sans entamer le couloir.
+        let budget = contentWidth - Theme.tableGutter * CGFloat(columns - 1) - Theme.tableMinWrapLane
+        guard budget > 0 else { return nil }
+
+        var scale: CGFloat = 1
+        for _ in 0 ..< 4 {
+            let (widths, cellWidths) = measure(storage, table, markersFrom: floor, scale: scale)
+            if lastColumnCanWrap(widths) { return (scale, widths, cellWidths) }
+            let used = widths.dropLast().reduce(0, +)
+            let next = max(floorScale, scale * (budget - 1) / used)
+            guard used > 0, next < scale else { return nil }   // au plancher : rien à gagner
+            scale = next
+        }
+        return nil
     }
 
     /// Largeur rendue de chaque cellule, et largeur de chaque colonne — celle de
