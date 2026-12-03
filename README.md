@@ -98,7 +98,7 @@ n'installe jamais rien d'elle-même — elle ouvre la page de téléchargement.
 | `[texte](url)` | libellé souligné, URL en retrait visuel |
 | `<https://…>` | lien automatique |
 | `---`, `***` | filet horizontal |
-| `\| a \| b \|` + `\|---\|` | tableau : colonnes alignées, en-tête en gras, filet sous l'en-tête ; trop large, il se réduit puis se replie |
+| `\| a \| b \|` + `\|---\|` | tableau : colonnes alignées, en-tête en gras, filet sous l'en-tête ; trop large, il se réduit, replie sa dernière colonne, ou se replie entier |
 
 ## Architecture
 
@@ -124,10 +124,15 @@ d'autre que l'alignement, est remplacée par un filet.
 
 Une grille suppose que le tableau tienne dans la largeur : le texte est **un flux
 unique**, une cellule ne peut pas se replier dans sa colonne pendant que la suivante
-l'attend à droite. Un tableau trop large réduit donc sa fonte, jusqu'à 11,5 pt. En
-dessous, il renonce aux colonnes : chaque rangée se replie comme un paragraphe, ses
-lignes suivantes en retrait, les barres devenues de fins séparateurs. Rien n'est
-jamais tronqué, et redimensionner la fenêtre remet le tableau en page.
+l'attend à droite. Sauf la dernière : son retrait de paragraphe vaut l'abscisse de
+sa colonne, et ses lignes suivantes restent dans son couloir. Un tableau trop large
+essaie donc, dans l'ordre : une réduction de fonte légère (au plus 10 %) ; à taille
+normale, le repli de sa seule dernière colonne — le cas d'une colonne de phrases —
+si les autres lui laissent au moins 200 pt et un bon tiers de la largeur ; une
+réduction jusqu'à 11,5 pt. En dessous, il renonce aux colonnes : chaque rangée se
+replie comme un paragraphe, ses lignes suivantes en retrait, les barres devenues de
+fins séparateurs. Rien n'est jamais tronqué, et redimensionner la fenêtre remet le
+tableau en page.
 
 Le moteur est un `NSTextStorageDelegate` : à chaque frappe, il repose les attributs
 d'affichage sur les paragraphes touchés. Il ne modifie **jamais** un caractère du

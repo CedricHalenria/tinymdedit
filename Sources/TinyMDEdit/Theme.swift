@@ -30,9 +30,15 @@ enum Theme {
     /// taille : passé ce seuil on ne lirait plus rien, et mieux vaut alors
     /// renoncer aux colonnes.
     static let tableMinFontSize: CGFloat = 11.5
+    /// En deçà de ce facteur, la réduction se remarque : si la dernière colonne
+    /// peut se replier, on préfère la replier à taille normale.
+    static let tableMildScale: CGFloat = 0.9
     /// Tableau replié : retrait des lignes suivantes d'une rangée, pour qu'on
     /// voie du premier coup d'œil où chaque rangée commence.
     static let tableWrappedIndent: CGFloat = 22
+    /// Largeur minimale du couloir laissé à une dernière colonne qui se replie.
+    /// En deçà, on y lirait deux mots par ligne : mieux vaut réduire ou replier.
+    static let tableMinWrapLane: CGFloat = 200
     /// Barre verticale d'un tableau replié : elle n'aligne plus rien, elle ne
     /// fait plus que séparer deux cellules — un filet, pas un signe.
     static let tableSeparator: Character = "│"

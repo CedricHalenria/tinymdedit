@@ -293,13 +293,13 @@ check("ligne d'alignement masquée", tableVisibility.isHidden(tAt("|---|")))
 check("un filet d'en-tête relevé", tableHighlighter.tableRules.count == 1)
 check("largeur du filet renseignée", (tableHighlighter.tableRules.first?.width ?? 0) > 0)
 
-check("barre de tête masquée", tableVisibility.isHidden(tAt("| Thème")))
+check("barre de tête réduite à une avance nulle", tableVisibility.advance(at: tAt("| Thème")) == 0)
 check("espace de remplissage masqué", tableVisibility.isHidden(tAt("| Thème", 1)))
 check("barre de queue masquée", tableVisibility.isHidden(tAt("4.13.4 |", 7)))
 check("barre intérieure convertie en avance", stopBefore("Détail") != nil)
 check("première colonne : toutes les rangées démarrent au bord",
       [tAt("| Brique"), tAt("| Thème"), tAt("| Extensions")]
-          .allSatisfy { tableVisibility.isHidden($0) })
+          .allSatisfy { tableVisibility.advance(at: $0) == 0 })
 check("colonne centrée : la cellule étroite démarre plus loin",
       (stopBefore("Woo") ?? 0) > (stopBefore("Astra") ?? 0))
 check("colonne à droite : chaque cellule cale sa fin sur la colonne",
@@ -314,7 +314,8 @@ check("… et il garde le paragraphe courant",
 
 tableVisibility.setSelection(NSRange(location: tAt("Astra"), length: 0))
 check("curseur dans la rangée → les barres redeviennent des barres",
-      stopBefore("Astra") == nil && !tableVisibility.isHidden(tAt("| Thème")))
+      stopBefore("Astra") == nil && tableVisibility.advance(at: tAt("| Thème")) == nil
+          && !tableVisibility.isHidden(tAt("| Thème")))
 check("… sans déplacer les autres rangées", stopBefore("Woo") != nil)
 
 // Le curseur sur la ligne d'alignement lui rend sa hauteur, comme à une
@@ -336,7 +337,7 @@ let aligned = NSTextStorage(string: "| Un | x |\n|---|---|\n| Trois | yyyy |\n")
 let alignedHighlighter = MarkdownHighlighter()
 aligned.delegate = alignedHighlighter
 alignedHighlighter.rehighlight(aligned)
-let alignedStops = alignedHighlighter.columnStops.map(\.x)
+let alignedStops = alignedHighlighter.columnStops.map(\.x).filter { $0 > 0 }
 check("colonne à gauche : même abscisse sur toutes les rangées",
       alignedStops.count == 2 && alignedStops[0] == alignedStops[1])
 check("l'abscisse tient compte de la cellule la plus large",
@@ -407,6 +408,33 @@ check("… barres intérieures gardées en séparateurs",
 check("… filet d'en-tête sur toute la largeur",
       wideHighlighter.tableRules.first?.width == wideHighlighter.contentWidth)
 
+// Colonnes courtes, puis une colonne de phrases : seule la dernière se replie,
+// sous elle-même, et les premières restent alignées à taille normale.
+let why = String(repeating: "Pixel absent en production, UTM perdus vers les tunnels. ", count: 3)
+let laneSource = """
+| Usage | Verdict | Pourquoi |
+|---|:---:|---|
+| Trafic public | **Oui** | \(why) |
+| Pub payante | **Non** | \(why) |
+
+Fin.
+"""
+let (lane, laneHighlighter, _) = styled(laneSource)
+let laneNs = laneSource as NSString
+let laneParagraph = lane.attributes(at: laneNs.range(of: "Pub payante").location,
+                                    effectiveRange: nil)[.paragraphStyle] as! NSParagraphStyle
+let laneFont = lane.attributes(at: laneNs.range(of: "Pub payante").location,
+                               effectiveRange: nil)[.font] as! NSFont
+let laneStops = laneHighlighter.columnStops.filter {
+    $0.element.location == laneNs.lineRange(for: laneNs.range(of: "Pub payante")).location
+}
+check("dernière colonne de phrases : colonnes conservées", !laneHighlighter.columnStops.isEmpty)
+check("… à la taille de lecture", laneFont.pointSize == Theme.bodySize)
+check("… lignes suivantes retirées jusqu'à la dernière colonne",
+      laneParagraph.headIndent > 0 && laneParagraph.headIndent == laneStops.map(\.x).max())
+check("… filet d'en-tête sur toute la largeur",
+      laneHighlighter.tableRules.first?.width == laneHighlighter.contentWidth)
+
 // Une fenêtre plus étroite change la donne : le tableau qui tenait doit se
 // remettre en page.
 let narrow = MarkdownHighlighter()
@@ -460,9 +488,48 @@ let padding = laidContainer.lineFragmentPadding
 check("première colonne posée au bord du texte",
       abs(drawnX("Un") - padding) < 0.5 && abs(drawnX("Trois") - padding) < 0.5)
 check("deuxième colonne posée exactement à l'abscisse calculée",
-      abs(drawnX("x |") - padding - (laidHighlighter.columnStops.first?.x ?? 0)) < 0.5)
+      abs(drawnX("x |") - padding - (laidHighlighter.columnStops.first { $0.x > 0 }?.x ?? 0)) < 0.5)
 check("deuxième colonne alignée d'une rangée à l'autre",
       abs(drawnX("x |") - drawnX("yyyy")) < 0.5)
+
+// Dernière colonne repliée : la rangée garde sa première ligne au bord du
+// texte — et non au retrait, qui ne vaut que pour les lignes suivantes.
+let foldText = "Avant.\n\n| Usage | Verdict | Pourquoi |\n|---|:---:|---|\n| Pub payante | Non | \(why) |\n"
+let fold = NSTextStorage(string: foldText)
+let foldHighlighter = MarkdownHighlighter()
+fold.delegate = foldHighlighter
+let foldLayout = NSLayoutManager()
+fold.addLayoutManager(foldLayout)
+let foldContainer = NSTextContainer(size: CGSize(width: 600, height: 10_000))
+foldLayout.addTextContainer(foldContainer)
+let foldVisibility = MarkerVisibilityController()
+foldLayout.delegate = foldVisibility
+_ = foldHighlighter.setContentWidth(600 - 2 * foldContainer.lineFragmentPadding)
+foldHighlighter.rehighlight(fold)
+foldVisibility.update(markers: foldHighlighter.hiddenMarkers,
+                      substitutions: foldHighlighter.substitutions,
+                      stops: foldHighlighter.columnStops,
+                      enabled: foldHighlighter.markersAreComplete)
+foldVisibility.setSelection(NSRange(location: 0, length: 0))
+foldLayout.ensureLayout(for: foldContainer)
+let fns = foldText as NSString
+func foldRect(_ needle: String) -> CGRect {
+    let glyphs = foldLayout.glyphRange(forCharacterRange: fns.range(of: needle), actualCharacterRange: nil)
+    return foldLayout.boundingRect(forGlyphRange: glyphs, in: foldContainer)
+}
+let foldIndent = (fold.attributes(at: fns.range(of: "Pub payante").location,
+                                  effectiveRange: nil)[.paragraphStyle] as! NSParagraphStyle).headIndent
+check("dernière colonne repliée : rangée posée au bord du texte",
+      foldIndent > 0 && abs(foldRect("Usage").minX - padding) < 0.5
+          && abs(foldRect("Pub payante").minX - padding) < 0.5)
+check("… dernière colonne au début de son couloir",
+      abs(foldRect("Pixel").minX - padding - foldIndent) < 0.5)
+var foldLines: [CGFloat] = []
+let foldRow = foldLayout.glyphRange(forCharacterRange: fns.lineRange(for: fns.range(of: "Pub payante")),
+                                    actualCharacterRange: nil)
+foldLayout.enumerateLineFragments(forGlyphRange: foldRow) { _, used, _, _, _ in foldLines.append(used.minX) }
+check("… et ses lignes suivantes alignées sous elle",
+      foldLines.count > 1 && foldLines.dropFirst().allSatisfy { abs($0 - foldIndent) < 0.5 })
 
 // Découpage : barres facultatives aux extrémités, barre échappée conservée.
 let bare = "a | b\n--- | ---\nc | d\n" as NSString

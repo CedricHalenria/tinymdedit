@@ -180,8 +180,10 @@ final class MarkerVisibilityController: NSObject, NSLayoutManagerDelegate {
     ) -> NSRect {
         // `glyphPosition` se compte depuis le bord du texte, comme les abscisses
         // des colonnes : la marge intérieure du conteneur n'entre pas en jeu.
+        // Une avance vers l'abscisse 0 est celle de la barre de tête : elle ne
+        // fait qu'ancrer la rangée au bord du texte, sans largeur.
         let width = advances[charIndex]
-            .map { max(Theme.tableMinGutter, $0 - glyphPosition.x) } ?? 0
+            .map { $0 <= 0.5 ? 0 : max(Theme.tableMinGutter, $0 - glyphPosition.x) } ?? 0
         return NSRect(x: glyphPosition.x, y: 0, width: width, height: proposedRect.height)
     }
 

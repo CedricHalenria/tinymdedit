@@ -454,6 +454,11 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
         /// Colonnes alignées, à la taille du corps de texte (`scale` valant 1) ou
         /// à une taille réduite quand c'est le seul moyen de tenir.
         case columns(scale: CGFloat)
+        /// Colonnes alignées, sauf la dernière qui se replie sous elle-même : le
+        /// cas d'une colonne de phrases (« Pourquoi », « Description »…). Le
+        /// retrait des lignes suivantes vaut l'abscisse de cette colonne, si bien
+        /// que le texte replié reste dans son couloir.
+        case lastColumnWraps
         /// Trop large même réduit : les rangées se replient comme du texte
         /// ordinaire, et les barres deviennent de simples séparateurs.
         case wrapped
@@ -510,7 +515,8 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
         }
 
         let (layout, widths, cellWidths) = fit(storage, table, markersFrom: markerFloor)
-        styleTableRows(storage, table, layout: layout)
+        styleTableRows(storage, table, layout: layout,
+                       lastColumnStart: columnStarts(widths, gutter: Theme.tableGutter).last ?? 0)
 
         switch layout {
         case .columns(let scale):
@@ -520,9 +526,29 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
                            by: scale)
             }
             alignColumns(table, widths: widths, cellWidths: cellWidths)
+        case .lastColumnWraps:
+            alignColumns(table, widths: widths, cellWidths: cellWidths, lastColumnWraps: true)
         case .wrapped:
             wrapRows(table)
         }
+    }
+
+    /// Abscisse de départ de chaque colonne, gouttière comprise.
+    private func columnStarts(_ widths: [CGFloat], gutter: CGFloat) -> [CGFloat] {
+        var starts = [CGFloat](repeating: 0, count: widths.count)
+        for column in 1 ..< max(widths.count, 1) {
+            starts[column] = starts[column - 1] + widths[column - 1] + gutter
+        }
+        return starts
+    }
+
+    /// Vrai si toutes les colonnes sauf la dernière tiennent en laissant à
+    /// celle-ci un couloir assez large pour qu'un texte replié s'y lise.
+    private func lastColumnCanWrap(_ widths: [CGFloat]) -> Bool {
+        guard widths.count > 1 else { return false }
+        let start = columnStarts(widths, gutter: Theme.tableGutter)[widths.count - 1]
+        let lane = contentWidth - start
+        return lane >= Theme.tableMinWrapLane && lane >= contentWidth * 0.35
     }
 
     /// Cherche la mise en page qui tient dans la colonne de lecture : d'abord à
@@ -543,6 +569,7 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
         var scale: CGFloat = 1
         var (widths, cellWidths) = measure(storage, table, markersFrom: floor, scale: scale)
         var total = widths.reduce(0, +)
+        let natural = (widths, cellWidths)
 
         // La règle de trois vise un cheveu en deçà de la place disponible : viser
         // la limite exacte ferait osciller la correction sans jamais passer
@@ -558,7 +585,17 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
             total = widths.reduce(0, +)
         }
 
-        // Toujours trop large : la grille est perdue d'avance, on replie.
+        // Une réduction légère passe inaperçue : on la préfère à tout le reste.
+        if total <= room, scale >= Theme.tableMildScale {
+            return (.columns(scale: scale), widths, cellWidths)
+        }
+        // Au-delà, si les premières colonnes tiennent, seule la dernière se
+        // replie, à taille normale : une colonne de phrases se lit mieux ainsi
+        // qu'en petits caractères.
+        if lastColumnCanWrap(natural.0) {
+            return (.lastColumnWraps, natural.0, natural.1)
+        }
+        // Sinon, réduction forte ; et toujours trop large : on replie.
         return (total <= room ? .columns(scale: scale) : .wrapped, widths, cellWidths)
     }
 
@@ -586,16 +623,22 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
 
     /// Géométrie des rangées : jointives en colonnes, aérées et retraitées quand
     /// le tableau est replié — une rangée y occupe alors plusieurs lignes.
-    private func styleTableRows(_ storage: NSTextStorage, _ table: MarkdownTable, layout: TableLayout) {
-        let isWrapped: Bool
-        if case .wrapped = layout { isWrapped = true } else { isWrapped = false }
+    private func styleTableRows(_ storage: NSTextStorage, _ table: MarkdownTable, layout: TableLayout,
+                                lastColumnStart: CGFloat = 0) {
+        let spacing: CGFloat
+        let indent: CGFloat
+        switch layout {
+        case .columns: (spacing, indent) = (0, 0)
+        case .lastColumnWraps: (spacing, indent) = (6, lastColumnStart)
+        case .wrapped: (spacing, indent) = (6, Theme.tableWrappedIndent)
+        }
 
         for (index, row) in table.rows.enumerated() {
             let isLast = row.line.upperBound >= table.end
             storage.addAttribute(.paragraphStyle, value: Theme.tableParagraph(
                 spacingBefore: index == 0 ? 6 : 0,
-                spacingAfter: isLast ? 12 : (isWrapped ? 6 : 0),
-                headIndent: isWrapped ? Theme.tableWrappedIndent : 0
+                spacingAfter: isLast ? 12 : spacing,
+                headIndent: indent
             ), range: row.line)
         }
     }
@@ -603,46 +646,52 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
     /// Chaque barre verticale devient une avance jusqu'au début de sa colonne, et
     /// les espaces de remplissage du fichier disparaissent : c'est l'avance qui
     /// place le texte, au point près.
-    private func alignColumns(_ table: MarkdownTable, widths: [CGFloat], cellWidths: [[CGFloat]]) {
+    private func alignColumns(_ table: MarkdownTable, widths: [CGFloat], cellWidths: [[CGFloat]],
+                              lastColumnWraps: Bool = false) {
         let columns = table.columnCount
 
         // La gouttière prend ce qui reste, sans dépasser sa valeur nominale ni
-        // descendre sous le minimum — `fit` a garanti que ce minimum tient.
+        // descendre sous le minimum — `fit` a garanti que ce minimum tient. Quand
+        // la dernière colonne se replie, elle garde sa valeur nominale : c'est
+        // celle qu'a retenue `styleTableRows` pour le retrait.
         var gutter = Theme.tableGutter
-        if columns > 1 {
+        if columns > 1, !lastColumnWraps {
             let free = contentWidth - widths.reduce(0, +)
             gutter = min(gutter, max(Theme.tableMinGutter, free / CGFloat(columns - 1)))
         }
 
-        var starts = [CGFloat](repeating: 0, count: columns)
-        for column in 1 ..< max(columns, 1) {
-            starts[column] = starts[column - 1] + widths[column - 1] + gutter
-        }
+        let starts = columnStarts(widths, gutter: gutter)
 
         for (index, row) in table.rows.enumerated() {
             for (column, cell) in row.cells.enumerated() where column < columns {
                 // Le contenu se pose à gauche, au centre ou à droite de sa
                 // colonne, selon ce qu'en dit la ligne d'alignement.
-                let slack = max(0, widths[column] - cellWidths[index][column])
+                // Une colonne qui se replie occupe tout son couloir : elle
+                // s'aligne à gauche, quoi qu'en dise la ligne d'alignement.
+                let wraps = lastColumnWraps && column == columns - 1
+                let slack = wraps ? 0 : max(0, widths[column] - cellWidths[index][column])
                 let target: CGFloat
-                switch table.alignments[column] {
+                switch wraps ? .leading : table.alignments[column] {
                 case .leading: target = starts[column]
                 case .center: target = starts[column] + slack / 2
                 case .trailing: target = starts[column] + slack
                 }
 
-                // La barre qui ouvre la cellule porte l'avance ; celle du bord
-                // gauche n'a le plus souvent rien à rattraper et disparaît.
+                // La barre qui ouvre la cellule porte l'avance — y compris celle
+                // du bord gauche, réduite à une avance nulle. Elle ne doit pas
+                // devenir un glyphe nul : des glyphes nuls en tête de paragraphe,
+                // TextKit les rattache au fragment de la ligne précédente, et la
+                // rangée démarre alors comme une ligne suivante — au retrait.
                 if let bar = row.bar(before: column) {
-                    if target > 0.5 {
-                        stop(bar, at: target, element: row.element)
-                    } else {
-                        hide(bar, element: row.element)
-                    }
+                    stop(bar, at: target > 0.5 ? target : 0, element: row.element)
                 }
-                hide(NSRange(location: cell.range.location,
-                             length: cell.content.location - cell.range.location),
-                     element: row.element)
+                // Pour la même raison, une rangée sans barre de tête garde les
+                // espaces qui la précèdent.
+                if column > 0 || row.leadingBar != nil {
+                    hide(NSRange(location: cell.range.location,
+                                 length: cell.content.location - cell.range.location),
+                         element: row.element)
+                }
                 hide(NSRange(location: cell.content.upperBound,
                              length: cell.range.upperBound - cell.content.upperBound),
                      element: row.element)
@@ -655,7 +704,7 @@ final class MarkdownHighlighter: NSObject, NSTextStorageDelegate {
         tableRules.append(TableRule(
             element: table.delimiter.element,
             header: table.header.element,
-            width: starts[columns - 1] + widths[columns - 1]
+            width: lastColumnWraps ? contentWidth : starts[columns - 1] + widths[columns - 1]
         ))
     }
 
